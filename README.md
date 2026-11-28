@@ -1,28 +1,46 @@
-# ZonelyCore GTA VI Preview
+# ZonelyCore GTA VI Command Bridge
 
-Zonely’nin GTA VI entegrasyonu için yerel geliştirme önizlemesi. Durum sorgusu ve duyuru akışı bellek içi simülatörde çalışır. Duyurular oyun içinde görünmez. Rockstar veya Cfx GTA VI sunucu arayüzü doğrulandığında gerçek adaptör ayrı olarak eklenecek.
+Send authenticated status and announcement requests from Zonely to a compatible standalone Lua server. The bridge delivers commands through the server console and waits for an acknowledgment from the included resource.
 
-## Yerelde çalıştırma
+## Requirements
 
-Node.js 22 veya üzeri gerekir. Haricî paket kurulumu gerekmez. Her iki komut penceresine de yalnız bu test için üretilmiş aynı `ZONELY_PREVIEW_TOKEN` değerini tanımlayın. Örneğin `node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"` ile oluşturabilirsiniz.
+- Node.js 22 or newer
+- A standalone Lua server with console input and the `RegisterCommand`, `GetNumPlayers`, and `TriggerClientEvent` APIs
+- An HTTPS reverse proxy if the website and bridge run on separate hosts
 
-İlk pencerede `npm start` çalıştırın. İkinci pencerede şu komutlarla isteğin sonucunu görün.
+The bridge reports the standalone server's player count and delivers announcements to its connected clients. In-game GTA VI delivery requires a compatible game client and runtime.
+
+## Install
+
+1. Copy `resources/zonely_bridge` into the server's `resources` directory. Add `ensure zonely_bridge` to the server configuration. Install the matching client resource where the client loads its scripts.
+2. Set `ZONELY_BRIDGE_TOKEN` to a unique 32–128 character URL-safe secret. Use the same value on the website or CLI sending the requests.
+3. From this repository, run `npm start -- /path/to/server`. Pass optional server arguments after the executable. The default working directory is the executable's directory. Set `ZONELY_SERVER_DIRECTORY` to use a different one.
+4. If requests originate from another host, configure a trusted HTTPS reverse proxy to forward the bridge route to `127.0.0.1:27841`. Set `ZONELY_BRIDGE_URL` in the sending environment to the proxy URL, including the trailing slash. Use `ZONELY_BRIDGE_PORT` on the host if you need a different port.
+
+Requests are sent to `/v1/actions` on the bridge. For a proxy base URL such as `https://panel.example.com/game-bridge/`, strip `/game-bridge/` when forwarding the request to the bridge.
+
+## Send a command
 
 ```text
 npm run send -- status
-npm run send -- announce "Vice City demo duyurusu"
-npm run send -- status
-npm test
+npm run send -- announce "City Hall opens in five minutes."
 ```
 
-Bağlantı varsayılan olarak `127.0.0.1:27841` üzerinden kurulur. Başka bir yerel port gerekiyorsa iki pencerede de `ZONELY_PREVIEW_PORT` değerini ayarlayın. Sunucu yeniden başladığında örnek durum temizlenir.
+To call the HTTP API directly, use `POST /v1/actions` with `Authorization: Bearer <token>` and `Content-Type: application/json`.
 
-## İstek biçimi
+```json
+{
+  "requestId": "announce-0001",
+  "action": "announce",
+  "payload": { "message": "City Hall opens in five minutes." }
+}
+```
 
-`POST /v1/actions` adresine `Authorization: Bearer <token>` ve `Content-Type: application/json` başlıklarıyla JSON gönderilir. `status` için `payload: {}`, `announce` için `payload: { "message": "…" }` kullanılır. Her istekte 8–64 karakterlik `requestId` alanı gerekir.
+| Action | Input | Result |
+| --- | --- | --- |
+| `status` | Empty `payload` | Number of connected players |
+| `announce` | `payload.message`, up to 200 characters | Server acknowledgment with the message and player count |
 
-Bir duyuruyu tekrar gönderirken 10 dakika içinde aynı kimliği ve mesajı kullanırsanız önceki yanıtı alırsınız. Aynı kimlikle farklı bir duyuru `409` döndürür. CLI üzerinden aynı kimliği göndermek için `ZONELY_PREVIEW_REQUEST_ID` değerini ayarlayın.
+The server acknowledgment confirms that the command ran. It does not count client acknowledgments.
 
-## Status
-
-Local development preview for the Zonely GTA VI integration. Includes a loopback HTTP bridge and an in-memory simulator for `status` and `announce`. Actual GTA VI server bindings and in-game delivery are pending a documented server API.
+If you retry a request within 10 minutes, use the same `requestId`. The bridge reuses the previous outcome and rejects a different announcement with the same ID. To retry from the CLI, set `ZONELY_BRIDGE_REQUEST_ID`. If the server acknowledgment times out, check the server before issuing a new ID.

@@ -1,15 +1,16 @@
 {
-  "name": "zonelycore-gtavi-preview",
-  "version": "0.1.0-preview.1",
+  "name": "zonelycore-gtavi",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Zonely GTA VI integration development preview with a local simulator",
+  "description": "Authenticated command bridge for compatible standalone Lua servers",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "start": "node src/preview.mjs",
+    "start": "node src/server.mjs",
     "send": "node src/send.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "simulate": "node src/preview.mjs"
   }
 }

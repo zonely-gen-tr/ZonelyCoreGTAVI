@@ -5,7 +5,7 @@ const maxRequestBytes = 4096;
 const maxReceipts = 512;
 const receiptLifetimeMs = 10 * 60_000;
 
-class ActionError extends Error {
+export class ActionError extends Error {
   constructor(status, code) {
     super(code);
     this.status = status;
@@ -29,7 +29,7 @@ function validateAction(value) {
   }
   if (action === 'announce' && Object.keys(payload).length === 1 && typeof payload.message === 'string') {
     const message = payload.message.trim();
-    if (message && [...message].length <= 200 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(payload.message)) {
+    if (message && message.isWellFormed() && [...message].length <= 200 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(payload.message)) {
       return { requestId, action, message };
     }
   }
@@ -72,19 +72,19 @@ async function readBody(request) {
 
 export function validateToken(token) {
   if (typeof token !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(token)) {
-    throw new Error('ZONELY_PREVIEW_TOKEN must be 32–128 URL-safe characters.');
+    throw new Error('The bridge token must be 32–128 URL-safe characters.');
   }
   return token;
 }
 
 export function previewPort(value = '27841') {
   if (!/^\d{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 65535) {
-    throw new Error('ZONELY_PREVIEW_PORT must be between 1 and 65535.');
+    throw new Error('The bridge port must be between 1 and 65535.');
   }
   return Number(value);
 }
 
-export function createPreviewBridge({ token, simulator }) {
+export function createBridge({ token, adapter, mode }) {
   const authorization = Buffer.from('Bearer ' + validateToken(token));
   const receipts = new Map();
 
@@ -99,9 +99,12 @@ export function createPreviewBridge({ token, simulator }) {
       return previous.value;
     }
     if (receipts.size >= maxReceipts) throw new ActionError(429, 'receipt_limit');
-    const value = simulator.announce(message);
-    receipts.set(requestId, { message, value, expires: now + receiptLifetimeMs });
-    return value;
+    const receipt = { message, value: null, expires: Infinity };
+    receipt.value = Promise.resolve().then(() => adapter.announce(message)).finally(() => {
+      receipt.expires = Date.now() + receiptLifetimeMs;
+    });
+    receipts.set(requestId, receipt);
+    return receipt.value;
   }
 
   return createServer({ requestTimeout: 10_000, headersTimeout: 5_000 }, async (request, response) => {
@@ -125,11 +128,11 @@ export function createPreviewBridge({ token, simulator }) {
     }
     try {
       const action = validateAction(await readBody(request));
-      const result = action.action === 'status' ? simulator.status() : announceOnce(action);
+      const result = await (action.action === 'status' ? adapter.status() : announceOnce(action));
       reply(response, 200, {
         requestId: action.requestId,
         action: action.action,
-        mode: 'simulation',
+        mode,
         result,
       });
     } catch (error) {
@@ -140,4 +143,8 @@ export function createPreviewBridge({ token, simulator }) {
       }
     }
   });
+}
+
+export function createPreviewBridge({ token, simulator }) {
+  return createBridge({ token, adapter: simulator, mode: 'simulation' });
 }
